@@ -116,6 +116,16 @@
     }
   });
   definePlugin({
+    name: 'ModoLeve',
+    description: 'Menos CPU/GPU com muitas conversas: só desenha mensagens visíveis e remove efeitos de desfoque.',
+    authors: 'Kernel Productions',
+    css: `
+      li[id^="chat-messages-"] { content-visibility: auto; contain-intrinsic-size: auto 60px; }
+      * { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+      [class*="scroller"] { overscroll-behavior: contain; }
+    `
+  });
+  definePlugin({
     name: 'HideGiftButton', description: 'Esconde o botão de oferecer presentes (Nitro) na caixa de mensagem.', authors: 'Kernel Productions',
     css: '[aria-label*="gift" i][role="button"], button[aria-label*="gift" i] { display:none !important; }'
   });
