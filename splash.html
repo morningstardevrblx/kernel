@@ -1,0 +1,27 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Kernel</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src file:; style-src 'unsafe-inline'">
+<style>
+  * { margin:0; box-sizing:border-box; }
+  body { height:100vh; display:flex; flex-direction:column; align-items:center; justify-content:center;
+    font-family:"Segoe UI",sans-serif; color:#fff; overflow:hidden; -webkit-app-region:drag; user-select:none;
+    background:#0d0d0d; }
+  .logo { width:132px; height:132px; border-radius:28px; animation:pulse 2s ease-in-out infinite; box-shadow:0 0 50px rgba(255,255,255,.08); }
+  @keyframes pulse { 0%,100% { transform:scale(1); opacity:.9; } 50% { transform:scale(1.06); opacity:1; } }
+  h1 { margin-top:30px; font-size:22px; letter-spacing:8px; font-weight:700; }
+  p { margin-top:6px; font-size:11px; color:#8a8a8a; letter-spacing:3px; text-transform:uppercase; }
+  .bar { margin-top:36px; width:220px; height:3px; border-radius:2px; background:#232323; overflow:hidden; }
+  .bar i { display:block; height:100%; width:40%; border-radius:2px; background:#f5f3ee; animation:slide 1.3s ease-in-out infinite; }
+  @keyframes slide { 0% { transform:translateX(-110%);} 100% { transform:translateX(280%);} }
+  .st { margin-top:14px; font-size:12px; color:#8a8a8a; height:16px; position:relative; width:260px; text-align:center; }
+  .st span { position:absolute; opacity:0; width:100%; left:0; animation:fade 6.6s infinite; }
+  .st span:nth-child(2){animation-delay:2.2s} .st span:nth-child(3){animation-delay:4.4s}
+  @keyframes fade { 0%,3%{opacity:0} 8%,30%{opacity:1} 36%,100%{opacity:0} }
+</style></head>
+<body>
+  <img class="logo" src="icon.png">
+  <h1>KERNEL</h1>
+  <p>Productions</p>
+  <div class="bar"><i></i></div>
+  <div class="st"><span>A iniciar o Kernelord...</span><span>A carregar plugins...</span><span>A ligar ao Discord...</span></div>
+</body></html>

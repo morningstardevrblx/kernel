@@ -1,0 +1,43 @@
+{
+  "name": "kernel",
+  "productName": "Kernel",
+  "version": "0.1.0",
+  "description": "Kernel - Discord client by Kernel Productions",
+  "main": "main.js",
+  "author": "Kernel Productions",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis portable"
+  },
+  "devDependencies": {
+    "electron": "^33.0.0",
+    "electron-builder": "^25.0.0"
+  },
+  "build": {
+    "appId": "com.kernelproductions.kernel",
+    "productName": "Kernel",
+    "copyright": "Kernel Productions",
+    "directories": {
+      "buildResources": "build"
+    },
+    "win": {
+      "target": "nsis",
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "shortcutName": "Kernel",
+      "artifactName": "Kernel-Setup-${version}.exe"
+    },
+    "portable": {
+      "artifactName": "Kernel-${version}-portable.exe"
+    },
+    "files": [
+      "*.js",
+      "*.html",
+      "icon.png"
+    ]
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  }
+}

@@ -1,0 +1,252 @@
+const { app, BrowserWindow, Tray, Menu, shell, session, desktopCapturer, ipcMain, nativeImage, net } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const vm = require('vm');
+
+// ---------- Settings store (userData/kernelord/settings.json) ----------
+const DATA_DIR = path.join(app.getPath('userData'), 'kernelord');
+const PLUGINS_DIR = path.join(DATA_DIR, 'plugins');
+const THEMES_DIR = path.join(DATA_DIR, 'themes');
+const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
+for (const d of [DATA_DIR, PLUGINS_DIR, THEMES_DIR]) fs.mkdirSync(d, { recursive: true });
+
+const DEFAULTS = {
+  minimizeToTray: true, startMinimized: false, hardwareAcceleration: true,
+  splash: true, openAtLogin: false,
+  autoUpdate: true, updateRepo: '', updateBranch: 'main', // GitHub "owner/name"
+  plugins: {}, themes: {}, onlineThemes: ''
+};
+let settings = { ...DEFAULTS };
+try { settings = { ...DEFAULTS, ...JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) }; } catch {}
+const saveSettings = () => fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2));
+
+if (!settings.hardwareAcceleration) app.disableHardwareAcceleration();
+
+const DISCORD_URL = 'https://discord.com/app';
+const ICON = nativeImage.createFromPath(path.join(__dirname, 'icon.png'));
+app.setName('Kernel');
+let win, splash, tray, quitting = false;
+let pendingPick = null;
+
+if (!app.requestSingleInstanceLock()) app.quit();
+app.on('second-instance', () => { if (win) { win.show(); win.focus(); } });
+
+// ---------- Splash ----------
+function createSplash() {
+  splash = new BrowserWindow({
+    width: 380, height: 460, frame: false, resizable: false, movable: true,
+    alwaysOnTop: true, center: true, show: false, backgroundColor: '#0b0b12',
+    skipTaskbar: true, title: 'Kernel', icon: ICON,
+    webPreferences: { contextIsolation: true, sandbox: true }
+  });
+  splash.loadFile(path.join(__dirname, 'splash.html'));
+  splash.once('ready-to-show', () => splash.show());
+}
+
+// ---------- Main window ----------
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1280, height: 800, minWidth: 940, minHeight: 500, show: false,
+    backgroundColor: '#313338', title: 'Kernel', icon: ICON, autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true, sandbox: true, spellcheck: true
+    }
+  });
+  win.loadURL(DISCORD_URL);
+
+  const started = Date.now();
+  win.webContents.on('dom-ready', injectKernelord);
+  win.webContents.once('did-finish-load', () => {
+    const wait = Math.max(0, 2200 - (Date.now() - started)); // keep splash visible briefly
+    setTimeout(() => {
+      if (splash && !splash.isDestroyed()) splash.destroy();
+      if (!settings.startMinimized) { win.show(); win.focus(); }
+    }, settings.splash ? wait : 0);
+  });
+
+  win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
+  win.on('close', (e) => {
+    if (!quitting && settings.minimizeToTray) { e.preventDefault(); win.hide(); }
+  });
+}
+
+// ---------- GitHub sync: renderer.js + plugins/ are pulled from the repo on every launch ----------
+const REMOTE_DIR = path.join(DATA_DIR, 'remote');
+const REMOTE_PLUGINS = path.join(REMOTE_DIR, 'plugins');
+const RENDERER_CACHE = path.join(REMOTE_DIR, 'renderer.js');
+fs.mkdirSync(REMOTE_PLUGINS, { recursive: true });
+const syncStatus = { repo: '', updated: [], error: null, checkedAt: 0, appUpdate: null };
+
+async function ghGet(file) {
+  const url = `https://raw.githubusercontent.com/${settings.updateRepo}/${settings.updateBranch || 'main'}/${file}`;
+  const r = await net.fetch(url, { signal: AbortSignal.timeout(5000), headers: { 'Cache-Control': 'no-cache' } });
+  if (!r.ok) throw new Error(`${file}: HTTP ${r.status}`);
+  return r.text();
+}
+function writeIfChanged(file, code, label) {
+  new vm.Script(code); // syntax check: never cache broken code
+  const old = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+  if (old !== code) { fs.writeFileSync(file, code); syncStatus.updated.push(label); }
+}
+async function checkRemote() {
+  syncStatus.updated = []; syncStatus.error = null; syncStatus.repo = settings.updateRepo;
+  if (!settings.autoUpdate || !/^[\w.-]+\/[\w.-]+$/.test(settings.updateRepo || '')) return syncStatus;
+  try {
+    writeIfChanged(RENDERER_CACHE, await ghGet('renderer.js'), 'renderer.js');
+    let index = null;
+    try { index = JSON.parse(await ghGet('plugins/index.json')); } catch {}
+    if (Array.isArray(index)) {
+      const keep = new Set();
+      for (const n of index.filter((n) => /^[\w.-]+\.js$/.test(n))) {
+        writeIfChanged(path.join(REMOTE_PLUGINS, n), await ghGet('plugins/' + n), 'plugins/' + n);
+        keep.add(n);
+      }
+      for (const f of fs.readdirSync(REMOTE_PLUGINS)) if (!keep.has(f)) fs.rmSync(path.join(REMOTE_PLUGINS, f), { force: true });
+    }
+  } catch (e) { syncStatus.error = String(e.message || e); }
+  syncStatus.checkedAt = Date.now();
+  return syncStatus;
+}
+let remoteReady = Promise.resolve();
+
+function setupAppUpdater() {
+  if (!app.isPackaged || !settings.autoUpdate || !/^[\w.-]+\/[\w.-]+$/.test(settings.updateRepo || '')) return;
+  try {
+    const { autoUpdater } = require('electron-updater');
+    const [owner, repo] = settings.updateRepo.split('/');
+    autoUpdater.setFeedURL({ provider: 'github', owner, repo });
+    autoUpdater.on('update-downloaded', (info) => {
+      syncStatus.appUpdate = info.version;
+      win?.webContents.executeJavaScript(`window.Kernelord && Kernelord.appUpdateReady(${JSON.stringify(info.version)})`).catch(() => {});
+    });
+    autoUpdater.on('error', (e) => console.error('[Kernelord] app updater', e.message));
+    autoUpdater.checkForUpdates().catch(() => {});
+    ipcMain.handle('kn:install-update', () => { quitting = true; autoUpdater.quitAndInstall(); });
+  } catch (e) { console.error('[Kernelord] updater unavailable', e.message); }
+}
+
+// Inject the Kernelord runtime (our "Vencord") + plugins. executeJavaScript bypasses page CSP.
+async function injectKernelord() {
+  const wc = win.webContents;
+  try {
+    if (await wc.executeJavaScript('!!window.Kernelord')) return;
+    await remoteReady;
+    const bundled = fs.readFileSync(path.join(__dirname, 'renderer.js'), 'utf8');
+    let ok = false;
+    if (fs.existsSync(RENDERER_CACHE)) {
+      try { await wc.executeJavaScript(fs.readFileSync(RENDERER_CACHE, 'utf8')); ok = !!(await wc.executeJavaScript('!!window.Kernelord')); }
+      catch (e) { console.error('[Kernelord] remote renderer failed, using bundled', e); }
+    }
+    if (!ok) await wc.executeJavaScript(bundled);
+    for (const dir of [PLUGINS_DIR, REMOTE_PLUGINS]) {
+      for (const f of fs.readdirSync(dir).filter((f) => f.endsWith('.js'))) {
+        try { await wc.executeJavaScript(fs.readFileSync(path.join(dir, f), 'utf8')); }
+        catch (e) { console.error('[Kernelord] plugin failed', f, e); }
+      }
+    }
+    await wc.executeJavaScript('window.Kernelord.ready()');
+  } catch (e) { console.error('[Kernelord] inject failed', e); }
+}
+
+// ---------- IPC for Kernelord ----------
+ipcMain.handle('kn:get', () => settings);
+ipcMain.handle('kn:set', (_e, patch) => {
+  settings = { ...settings, ...patch };
+  saveSettings();
+  if ('openAtLogin' in patch) app.setLoginItemSettings({ openAtLogin: !!settings.openAtLogin });
+  return settings;
+});
+ipcMain.handle('kn:themes', () =>
+  fs.readdirSync(THEMES_DIR).filter((f) => f.endsWith('.css'))
+    .map((f) => ({ file: f, css: fs.readFileSync(path.join(THEMES_DIR, f), 'utf8') })));
+ipcMain.handle('kn:open', (_e, what) => shell.openPath(what === 'themes' ? THEMES_DIR : PLUGINS_DIR));
+ipcMain.handle('kn:relaunch', () => { quitting = true; app.relaunch(); app.quit(); });
+ipcMain.handle('kn:version', () => app.getVersion());
+ipcMain.handle('kn:status', () => syncStatus);
+ipcMain.handle('kn:check-updates', async () => { await checkRemote(); return syncStatus; });
+
+// ---------- Session / screen share ----------
+function setupSession() {
+  const ses = session.defaultSession;
+  const allowed = new Set(['media', 'notifications', 'clipboard-sanitized-write', 'fullscreen', 'display-capture']);
+  ses.setPermissionRequestHandler((_wc, perm, cb) => cb(allowed.has(perm)));
+  ses.setPermissionCheckHandler((_wc, perm) => allowed.has(perm));
+  ses.setDisplayMediaRequestHandler((_req, callback) => openPicker(callback), { useSystemPicker: false });
+}
+
+async function listSources() {
+  const sources = await desktopCapturer.getSources({
+    types: ['screen', 'window'], thumbnailSize: { width: 480, height: 270 }, fetchWindowIcons: true
+  });
+  return sources.map((s) => ({
+    id: s.id, name: s.name, type: s.id.startsWith('screen:') ? 'screen' : 'window',
+    thumb: s.thumbnail.isEmpty() ? '' : s.thumbnail.toDataURL(),
+    icon: s.appIcon && !s.appIcon.isEmpty() ? s.appIcon.toDataURL() : ''
+  }));
+}
+
+function finishPick(result) {
+  if (!pendingPick) return;
+  const { callback, picker, timer } = pendingPick;
+  pendingPick = null;
+  clearInterval(timer);
+  if (picker && !picker.isDestroyed()) picker.destroy();
+  if (!result) return callback({});
+  callback({ video: result.source, audio: result.audio ? 'loopback' : undefined });
+}
+
+async function openPicker(callback) {
+  if (pendingPick) return callback({});
+  const picker = new BrowserWindow({
+    parent: win, modal: true, width: 900, height: 620, resizable: false,
+    minimizable: false, maximizable: false, autoHideMenuBar: true, backgroundColor: '#313338',
+    title: 'Share your screen', icon: ICON,
+    webPreferences: { preload: path.join(__dirname, 'picker-preload.js'), contextIsolation: true, sandbox: true }
+  });
+  picker.setMenu(null);
+  pendingPick = { callback, picker, timer: null, sources: [] };
+  picker.on('closed', () => {
+    if (pendingPick && pendingPick.picker === picker) { pendingPick.picker = null; finishPick(null); }
+  });
+  await picker.loadFile(path.join(__dirname, 'picker.html'));
+  const push = async () => {
+    if (!pendingPick || picker.isDestroyed()) return;
+    const list = await listSources();
+    if (!pendingPick || picker.isDestroyed()) return;
+    pendingPick.sources = list;
+    picker.webContents.send('sources', list);
+  };
+  await push();
+  if (pendingPick) pendingPick.timer = setInterval(push, 3000);
+}
+
+ipcMain.on('picker:choose', async (_e, { id, audio }) => {
+  if (!pendingPick) return;
+  const all = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 0, height: 0 } });
+  const real = all.find((s) => s.id === id);
+  finishPick(real ? { source: real, audio } : null);
+});
+ipcMain.on('picker:cancel', () => finishPick(null));
+
+// ---------- Tray ----------
+function createTray() {
+  tray = new Tray(ICON.resize({ width: 16, height: 16 }));
+  tray.setToolTip('Kernel');
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Open Kernel', click: () => { win.show(); win.focus(); } },
+    { label: 'Quit', click: () => { quitting = true; app.quit(); } }
+  ]));
+  tray.on('click', () => { win.isVisible() ? win.hide() : win.show(); });
+}
+
+app.whenReady().then(() => {
+  if (settings.splash) createSplash();
+  remoteReady = checkRemote(); // runs while the splash is showing
+  setupSession();
+  createWindow();
+  createTray();
+  setupAppUpdater();
+});
+app.on('before-quit', () => { quitting = true; });
+app.on('window-all-closed', () => { if (!settings.minimizeToTray) app.quit(); });
