@@ -64,10 +64,46 @@
           const a = typeof c.audio === 'object' ? c.audio : {};
           c = { ...c, audio: { ...a, restrictOwnAudio: true, echoCancellation: false, noiseSuppression: false, autoGainControl: false } };
         }
-        return md.__knOrig(c);
+        return md.__knOrig(c).then((stream) => {
+          const q = window.__knStream, vt = stream.getVideoTracks()[0];
+          if (q && vt) {
+            vt.__knQ = q;
+            const lock = (cs = {}) => ({ ...cs, frameRate: { ideal: q.fps, max: q.fps },
+              ...(q.source ? {} : { width: { ideal: q.width, max: q.width }, height: { ideal: q.height, max: q.height } }) });
+            const orig = vt.applyConstraints.bind(vt);
+            // Discord re-applies its own 1080p30 preset after capture starts; keep ours instead
+            vt.applyConstraints = (cs) => orig(lock(cs));
+            vt.applyConstraints({}).catch(() => {});
+            try { vt.contentHint = q.fps >= 60 ? 'motion' : 'detail'; } catch {}
+          }
+          return stream;
+        });
       };
+      // ...and the encoder: Discord caps maxFramerate / downscales via RTCRtpSender.setParameters
+      const RS = RTCRtpSender.prototype;
+      if (!RS.__knSet) {
+        RS.__knSet = RS.setParameters;
+        RS.setParameters = function (p) {
+          const q = this.track && this.track.__knQ;
+          if (q && p && Array.isArray(p.encodings)) {
+            const px = q.height * q.width * q.fps;
+            const want = Math.round(Math.min(25e6, Math.max(2.5e6, px * 0.09))); // ~bits/px/s heuristic
+            p.encodings.forEach((e) => {
+              e.maxFramerate = q.fps;
+              e.scaleResolutionDownBy = 1;
+              if (!e.maxBitrate || e.maxBitrate < want) e.maxBitrate = want;
+            });
+          }
+          return RS.__knSet.call(this, p);
+        };
+      }
     },
-    stop() { const md = navigator.mediaDevices; if (md.__knOrig) { md.getDisplayMedia = md.__knOrig; delete md.__knOrig; } }
+    stop() {
+      const md = navigator.mediaDevices;
+      if (md.__knOrig) { md.getDisplayMedia = md.__knOrig; delete md.__knOrig; }
+      const RS = RTCRtpSender.prototype;
+      if (RS.__knSet) { RS.setParameters = RS.__knSet; delete RS.__knSet; }
+    }
   });
   definePlugin({
     name: 'HideGiftButton', description: 'Esconde o botão de oferecer presentes (Nitro) na caixa de mensagem.', authors: 'Kernel Productions',
