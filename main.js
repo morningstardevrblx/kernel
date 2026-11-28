@@ -86,11 +86,21 @@ const RENDERER_CACHE = path.join(REMOTE_DIR, 'renderer.js');
 fs.mkdirSync(REMOTE_PLUGINS, { recursive: true });
 const syncStatus = { repo: '', updated: [], error: null, checkedAt: 0, appUpdate: null };
 
+// raw.githubusercontent.com is edge-cached for minutes (we saw stale files), so use the contents API with
+// ETag revalidation: always fresh, and 304 answers don't count against GitHub's rate limit.
+const etags = new Map();
 async function ghGet(file) {
-  const url = `https://raw.githubusercontent.com/${settings.updateRepo}/${settings.updateBranch || 'main'}/${file}?_=${Date.now()}`;
-  const r = await net.fetch(url, { signal: AbortSignal.timeout(5000), headers: { 'Cache-Control': 'no-cache' } });
+  const url = `https://api.github.com/repos/${settings.updateRepo}/contents/${file}?ref=${encodeURIComponent(settings.updateBranch || 'main')}`;
+  const headers = { Accept: 'application/vnd.github.raw+json', 'X-GitHub-Api-Version': '2022-11-28' };
+  const prev = etags.get(file);
+  if (prev) headers['If-None-Match'] = prev.etag;
+  const r = await net.fetch(url, { signal: AbortSignal.timeout(6000), headers, cache: 'no-store' });
+  if (r.status === 304 && prev) return prev.text;
   if (!r.ok) throw new Error(`${file}: HTTP ${r.status}`);
-  return r.text();
+  const text = await r.text();
+  const etag = r.headers.get('etag');
+  if (etag) etags.set(file, { etag, text });
+  return text;
 }
 function writeIfChanged(file, code, label) {
   new vm.Script(code); // syntax check: never cache broken code
