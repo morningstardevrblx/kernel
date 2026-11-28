@@ -50,58 +50,68 @@
     description: 'Partilha de ecrã: evita eco do áudio da chamada e aplica a resolução/fps escolhidos no seletor.',
     authors: 'Kernel Productions',
     start() {
-      const md = navigator.mediaDevices;
-      if (md.__knOrig) return;
-      md.__knOrig = md.getDisplayMedia.bind(md);
-      md.getDisplayMedia = (c = {}) => {
-        const q = window.__knStream; // resolution/fps chosen in the Kernel picker
+      const MDP = MediaDevices.prototype, TP = MediaStreamTrack.prototype, RS = RTCRtpSender.prototype;
+      if (MDP.__knOrig) return;
+      const isDisp = (t) => !!t && t.kind === 'video' && (t.__knQ || (t.getSettings && t.getSettings().displaySurface));
+      const qOf = (t) => t.__knQ || window.__knStream; // resolution/fps picked in the Kernel picker
+      const lock = (q, cs = {}) => ({ ...cs, frameRate: { ideal: q.fps, max: q.fps },
+        ...(q.source ? {} : { width: { ideal: q.width, max: q.width }, height: { ideal: q.height, max: q.height } }) });
+      const log = (...a) => { (window.__knLog = window.__knLog || []).push(a.join(' ')); console.log('[Kernelord]', ...a); };
+
+      // 1) capture request (patched on the prototype so cached references / any caller is covered)
+      MDP.__knOrig = MDP.getDisplayMedia;
+      MDP.getDisplayMedia = function (c = {}) {
+        const q = window.__knStream;
         if (q) {
           const v = typeof c.video === 'object' ? c.video : {};
-          c = { ...c, video: { ...v, frameRate: { ideal: q.fps, max: q.fps },
-            ...(q.source ? {} : { width: { ideal: q.width, max: q.width }, height: { ideal: q.height, max: q.height } }) } };
+          c = { ...c, video: { ...v, ...lock(q) } };
         }
         if (c && c.audio) {
           const a = typeof c.audio === 'object' ? c.audio : {};
           c = { ...c, audio: { ...a, restrictOwnAudio: true, echoCancellation: false, noiseSuppression: false, autoGainControl: false } };
         }
-        return md.__knOrig(c).then((stream) => {
-          const q = window.__knStream, vt = stream.getVideoTracks()[0];
+        return MDP.__knOrig.call(this, c).then((stream) => {
+          const vt = stream.getVideoTracks()[0];
           if (q && vt) {
             vt.__knQ = q;
-            const lock = (cs = {}) => ({ ...cs, frameRate: { ideal: q.fps, max: q.fps },
-              ...(q.source ? {} : { width: { ideal: q.width, max: q.width }, height: { ideal: q.height, max: q.height } }) });
-            const orig = vt.applyConstraints.bind(vt);
-            // Discord re-applies its own 1080p30 preset after capture starts; keep ours instead
-            vt.applyConstraints = (cs) => orig(lock(cs));
-            vt.applyConstraints({}).catch(() => {});
             try { vt.contentHint = q.fps >= 60 ? 'motion' : 'detail'; } catch {}
+            vt.applyConstraints(lock(q)).catch((e) => log('applyConstraints failed', e.message));
+            // what we actually got, shown a few seconds after the share starts (for troubleshooting)
+            setTimeout(() => { const s = vt.getSettings(); toast(`Partilha: ${s.width}x${s.height} @ ${Math.round(s.frameRate)}fps (pedido ${q.height}p@${q.fps})`); }, 4000);
           }
           return stream;
         });
       };
-      // ...and the encoder: Discord caps maxFramerate / downscales via RTCRtpSender.setParameters
-      const RS = RTCRtpSender.prototype;
-      if (!RS.__knSet) {
-        RS.__knSet = RS.setParameters;
-        RS.setParameters = function (p) {
-          const q = this.track && this.track.__knQ;
-          if (q && p && Array.isArray(p.encodings)) {
-            const px = q.height * q.width * q.fps;
-            const want = Math.round(Math.min(25e6, Math.max(2.5e6, px * 0.09))); // ~bits/px/s heuristic
-            p.encodings.forEach((e) => {
-              e.maxFramerate = q.fps;
-              e.scaleResolutionDownBy = 1;
-              if (!e.maxBitrate || e.maxBitrate < want) e.maxBitrate = want;
-            });
+
+      // 2) Discord re-applies its own preset with applyConstraints: keep ours (works on clones too)
+      TP.__knApply = TP.applyConstraints;
+      TP.applyConstraints = function (cs) {
+        if (isDisp(this)) { const q = qOf(this); if (q) { this.__knQ = q; return TP.__knApply.call(this, lock(q, cs)); } }
+        return TP.__knApply.call(this, cs);
+      };
+      TP.__knClone = TP.clone;
+      TP.clone = function () { const c = TP.__knClone.call(this); if (this.__knQ) c.__knQ = this.__knQ; return c; };
+
+      // 3) the encoder: Discord caps maxFramerate / downscales through RTCRtpSender.setParameters
+      RS.__knSet = RS.setParameters;
+      RS.setParameters = function (p) {
+        const t = this.track;
+        if (isDisp(t) && p && Array.isArray(p.encodings)) {
+          const q = qOf(t);
+          if (q) {
+            const want = Math.round(Math.min(25e6, Math.max(2.5e6, q.height * q.width * q.fps * 0.09)));
+            log('setParameters before:', JSON.stringify(p.encodings));
+            p.encodings.forEach((e) => { e.maxFramerate = q.fps; e.scaleResolutionDownBy = 1; if (!e.maxBitrate || e.maxBitrate < want) e.maxBitrate = want; });
           }
-          return RS.__knSet.call(this, p);
-        };
-      }
+        }
+        return RS.__knSet.call(this, p);
+      };
     },
     stop() {
-      const md = navigator.mediaDevices;
-      if (md.__knOrig) { md.getDisplayMedia = md.__knOrig; delete md.__knOrig; }
-      const RS = RTCRtpSender.prototype;
+      const MDP = MediaDevices.prototype, TP = MediaStreamTrack.prototype, RS = RTCRtpSender.prototype;
+      if (MDP.__knOrig) { MDP.getDisplayMedia = MDP.__knOrig; delete MDP.__knOrig; }
+      if (TP.__knApply) { TP.applyConstraints = TP.__knApply; delete TP.__knApply; }
+      if (TP.__knClone) { TP.clone = TP.__knClone; delete TP.__knClone; }
       if (RS.__knSet) { RS.setParameters = RS.__knSet; delete RS.__knSet; }
     }
   });
