@@ -158,8 +158,9 @@
   function openPanel(side) {
     closePanel();
     const panel = el('div', { id: 'kn-panel' });
-    panel.style.left = side ? side.getBoundingClientRect().right + 'px' : '0';
-    if (!side) panel.append(el('button', { className: 'kn-btn', textContent: '✕ Fechar', style: 'position:absolute;top:16px;right:24px', onclick: closePanel }));
+    panel.style.left = (side || 0) + 'px'; // side = left offset in px (right edge of Discord's settings sidebar)
+    if (side) panel.dataset.side = '1';
+    panel.append(el('button', { className: 'kn-btn', textContent: '✕ Fechar Kernelord', style: 'position:absolute;top:16px;right:24px;margin:0', onclick: closePanel }));
     const tabs = el('div', { className: 'kn-tabs' });
     const body = el('div');
     const show = async (name) => {
@@ -175,24 +176,34 @@
 
   // Inject "Kernelord" section into Discord's User Settings sidebar
   function injectSidebar() {
-    // Language/markup tolerant: find the "My Account" tab anywhere, use its parent as the list.
-    const ACCT = /my account|minha conta|mi cuenta|mon compte|mein konto/i;
-    const sample = [...document.querySelectorAll('[role="tab"], [role="tablist"] [role="button"], nav [role="button"]')]
-      .find((t) => ACCT.test(t.textContent) && t.textContent.length < 40);
-    if (!sample) { if (document.getElementById('kn-panel')?.dataset.side) closePanel(); return; }
-    const tablist = sample.parentElement;
-    if (tablist.querySelector('[data-kn]')) return;
-    const header = el('div', { textContent: 'Kernelord', style: 'padding:6px 10px;margin-top:8px;font-size:12px;font-weight:700;text-transform:uppercase;color:var(--channels-default,#949ba4);' });
-    header.dataset.kn = '1';
-    const item = sample.cloneNode(true);
-    item.dataset.kn = '1';
-    item.removeAttribute('id');
+    // Markup-agnostic: find a known settings label (leaf text node in the left column), climb to its
+    // sidebar row (the first ancestor whose parent holds several rows), clone that row.
+    const LABELS = /^(data (&|and) privacy|dados e privacidade|messaging permissions|notifications|notificações|server boost|gift inventory)$/i;
+    const leaf = [...document.querySelectorAll('div,span')].find((n) => {
+      if (n.children.length || !LABELS.test(n.textContent.trim())) return false;
+      const r = n.getBoundingClientRect(); return r.width > 0 && r.left < 320;
+    });
+    if (!leaf) { document.querySelector('#kn-panel[data-side]')?.remove(); return; }
+    let row = leaf, hops = 0;
+    while (row.parentElement && row.parentElement.children.length < 4 && hops++ < 8) row = row.parentElement;
+    const list = row.parentElement;
+    if (!list || document.querySelector('[data-kn]')) return;
+
+    const header = el('div', { textContent: 'Kernelord', style: 'padding:14px 10px 6px;font-size:12px;font-weight:700;text-transform:uppercase;color:var(--channels-default,#949ba4);' });
+    header.dataset.kn = 'header';
+    const item = row.cloneNode(true);
+    item.dataset.kn = 'item';
+    item.removeAttribute('id'); item.removeAttribute('aria-selected');
     const label = [...item.querySelectorAll('*')].reverse().find((n) => n.children.length === 0 && n.textContent.trim());
     if (label) label.textContent = 'Plugins & Temas';
-    item.setAttribute('aria-selected', 'false');
-    item.onclick = (e) => { e.stopPropagation(); openPanel(tablist.closest('nav') || tablist); document.getElementById('kn-panel').dataset.side = '1'; };
-    tablist.addEventListener('click', (e) => { if (!e.target.closest('[data-kn]')) closePanel(); }, true);
-    tablist.append(header, item);
+    item.onclick = (e) => {
+      e.stopPropagation();
+      let col = list, guard = 0; // sidebar = first ancestor taller than most of the window
+      while (col.parentElement && col.getBoundingClientRect().height < innerHeight * 0.7 && guard++ < 8) col = col.parentElement;
+      openPanel(Math.max(col.getBoundingClientRect().right, row.getBoundingClientRect().right + 8));
+    };
+    list.addEventListener('click', (e) => { if (!e.target.closest('[data-kn]')) closePanel(); }, true);
+    row.after(header, item);
   }
 
   function toast(text, action) {
