@@ -3,6 +3,15 @@ const path = require('path');
 const fs = require('fs');
 const vm = require('vm');
 
+// Own profile folder. The name "Kernel" was shared with another Kernel app on this PC (same %APPDATA%\Kernel),
+// two apps fighting over one profile = logins/storage lost.
+const OLD_USER_DATA = app.getPath('userData');
+app.setPath('userData', path.join(app.getPath('appData'), 'KernelDiscord'));
+try { // one-time migration of Kernelord settings/themes/plugins
+  const from = path.join(OLD_USER_DATA, 'kernelord'), to = path.join(app.getPath('userData'), 'kernelord');
+  if (fs.existsSync(from) && !fs.existsSync(to)) fs.cpSync(from, to, { recursive: true });
+} catch {}
+
 // ---------- Settings store (userData/kernelord/settings.json) ----------
 const DATA_DIR = path.join(app.getPath('userData'), 'kernelord');
 const PLUGINS_DIR = path.join(DATA_DIR, 'plugins');
@@ -321,6 +330,10 @@ app.whenReady().then(() => {
   createTray();
   setupAppUpdater();
   startLivePolling();
+  // keep the login safe on disk even if the app is killed (storage is otherwise flushed lazily)
+  const flush = () => { session.defaultSession.flushStorageData(); session.defaultSession.cookies.flushStore().catch(() => {}); };
+  setInterval(flush, 20000);
+  app.on('before-quit', flush);
 });
 app.on('before-quit', () => { quitting = true; });
 app.on('window-all-closed', () => { if (!settings.minimizeToTray) app.quit(); });
