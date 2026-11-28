@@ -28,6 +28,10 @@ app.setName('Kernel');
 // Discord web hides screen share ("get the desktop app") when the UA says Electron/custom app. Look like plain Chrome.
 const CHROME_UA = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome} Safari/537.36`;
 app.userAgentFallback = CHROME_UA;
+// Lightweight: no background services Chromium doesn't need for a single-site client
+app.commandLine.appendSwitch('disable-background-networking');
+app.commandLine.appendSwitch('disable-features', 'MediaRouter,OptimizationHints,AutofillServerCommunication,TranslateUI');
+app.commandLine.appendSwitch('disable-component-update');
 let win, splash, tray, quitting = false;
 let pendingPick = null;
 
@@ -53,7 +57,7 @@ function createWindow() {
     backgroundColor: '#313338', title: 'Kernel', icon: ICON, autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
-      contextIsolation: true, sandbox: true, spellcheck: true
+      contextIsolation: true, sandbox: true, spellcheck: false, backgroundThrottling: true
     }
   });
   win.webContents.setUserAgent(CHROME_UA);
@@ -124,7 +128,7 @@ async function hotReload() {
 }
 function startLivePolling() {
   setInterval(async () => {
-    if (!settings.autoUpdate || !settings.updateRepo) return;
+    if (!settings.autoUpdate || !settings.updateRepo || !win?.isVisible()) return; // idle in tray = no network work
     const s = await checkRemote();
     if (s.updated.length) hotReload();
   }, 60 * 1000);
@@ -214,7 +218,20 @@ function finishPick(result) {
   clearInterval(timer);
   if (picker && !picker.isDestroyed()) picker.destroy();
   if (!result) return callback({});
-  callback({ video: result.source, audio: result.audio ? 'loopback' : undefined });
+  const done = () => callback({ video: result.source, audio: result.audio ? 'loopback' : undefined });
+  // hand the chosen resolution/fps to the page; the getDisplayMedia patch applies them as constraints
+  win.webContents.executeJavaScript(`window.__knStream = ${JSON.stringify(result.stream)}`).then(done, done);
+}
+
+// Streaming limits per plan (approximate Discord tiers). Enforced here, not only in the UI.
+const TIERS = { free: { res: 720, fps: 30 }, classic: { res: 1080, fps: 60 }, nitro: { res: 2160, fps: 60 } };
+const WIDTH = { 480: 854, 720: 1280, 1080: 1920, 1440: 2560, 2160: 3840 };
+async function detectTier() {
+  const t = await win.webContents.executeJavaScript('window.Kernelord && Kernelord.getPremiumType ? Kernelord.getPremiumType() : null').catch(() => null);
+  if (t === 2) return 'nitro';
+  if (t === 1) return 'classic';
+  if (t === 0 || t === 3) return 'free';
+  return TIERS[settings.streamTier] ? settings.streamTier : 'free'; // detection failed -> manual setting, else free
 }
 
 async function openPicker(callback) {
@@ -226,11 +243,13 @@ async function openPicker(callback) {
     webPreferences: { preload: path.join(__dirname, 'picker-preload.js'), contextIsolation: true, sandbox: true }
   });
   picker.setMenu(null);
-  pendingPick = { callback, picker, timer: null, sources: [] };
+  const tier = await detectTier();
+  pendingPick = { callback, picker, timer: null, sources: [], tier };
   picker.on('closed', () => {
     if (pendingPick && pendingPick.picker === picker) { pendingPick.picker = null; finishPick(null); }
   });
   await picker.loadFile(path.join(__dirname, 'picker.html'));
+  picker.webContents.send('init', { tier, limits: TIERS[tier] });
   const push = async () => {
     if (!pendingPick || picker.isDestroyed()) return;
     const list = await listSources();
@@ -239,14 +258,17 @@ async function openPicker(callback) {
     picker.webContents.send('sources', list);
   };
   await push();
-  if (pendingPick) pendingPick.timer = setInterval(push, 3000);
+  if (pendingPick) pendingPick.timer = setInterval(push, 4000);
 }
 
-ipcMain.on('picker:choose', async (_e, { id, audio }) => {
+ipcMain.on('picker:choose', async (_e, { id, audio, res, fps }) => {
   if (!pendingPick) return;
+  const lim = TIERS[pendingPick.tier];
+  const height = Math.min(Number(res) || 720, lim.res);
+  const rate = Math.min(Number(fps) || 30, lim.fps);
   const all = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 0, height: 0 } });
   const real = all.find((s) => s.id === id);
-  finishPick(real ? { source: real, audio } : null);
+  finishPick(real ? { source: real, audio, stream: { width: WIDTH[height] || 1280, height, fps: rate, source: height >= 2160 } } : null);
 });
 ipcMain.on('picker:cancel', () => finishPick(null));
 

@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('picker', {
   onSources: (fn) => ipcRenderer.on('sources', (_e, s) => fn(s)),
-  choose: (id, audio) => ipcRenderer.send('picker:choose', { id, audio }),
+  onInit: (fn) => ipcRenderer.on('init', (_e, d) => fn(d)),
+  choose: (id, audio, res, fps) => ipcRenderer.send('picker:choose', { id, audio, res, fps }),
   cancel: () => ipcRenderer.send('picker:cancel')
 });

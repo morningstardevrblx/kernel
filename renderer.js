@@ -47,13 +47,19 @@
   // ---------- Built-in plugins ----------
   definePlugin({
     name: 'ShareAudioFix', enabledByDefault: true,
-    description: 'Evita que a tua própria voz/chamada seja capturada na partilha de ecrã (quem vê deixa de ouvir eco).',
+    description: 'Partilha de ecrã: evita eco do áudio da chamada e aplica a resolução/fps escolhidos no seletor.',
     authors: 'Kernel Productions',
     start() {
       const md = navigator.mediaDevices;
       if (md.__knOrig) return;
       md.__knOrig = md.getDisplayMedia.bind(md);
       md.getDisplayMedia = (c = {}) => {
+        const q = window.__knStream; // resolution/fps chosen in the Kernel picker
+        if (q) {
+          const v = typeof c.video === 'object' ? c.video : {};
+          c = { ...c, video: { ...v, frameRate: { ideal: q.fps, max: q.fps },
+            ...(q.source ? {} : { width: { ideal: q.width, max: q.width }, height: { ideal: q.height, max: q.height } }) } };
+        }
         if (c && c.audio) {
           const a = typeof c.audio === 'object' ? c.audio : {};
           c = { ...c, audio: { ...a, restrictOwnAudio: true, echoCancellation: false, noiseSuppression: false, autoGainControl: false } };
@@ -235,6 +241,27 @@
     console.log('[Kernelord] ready —', plugins.size, 'plugins');
   }
 
+  // Nitro level of the logged-in user (0 none, 1 classic, 2 nitro, 3 basic) or null if it can't be read.
+  function getPremiumType() {
+    try {
+      let req;
+      window.webpackChunkdiscord_app.push([[Symbol('kn')], {}, (r) => { req = r; }]);
+      for (const m of Object.values(req.c)) {
+        let ex; try { ex = m.exports; } catch { continue; }
+        if (!ex || typeof ex !== 'object') continue;
+        for (const e of [ex, ex.Z, ex.ZP, ex.default, ex.A, ex.Ay]) {
+          try {
+            if (e && typeof e.getCurrentUser === 'function' && typeof e.getUsers === 'function') {
+              const t = e.getCurrentUser()?.premiumType;
+              return typeof t === 'number' ? t : 0;
+            }
+          } catch {}
+        }
+      }
+    } catch {}
+    return null;
+  }
+
   // Tear everything down so main can inject a fresh copy (live updates, no page reload).
   let observer = null, onKey = null;
   function dispose() {
@@ -246,5 +273,5 @@
   }
 
   const appUpdateReady = (v) => toast(`Kernel ${v} pronto a instalar.`, { label: 'Reiniciar', run: () => N.installUpdate() });
-  window.Kernelord = { definePlugin, plugins, css, rmCss, ready, toast, dispose, appUpdateReady, get settings() { return settings; } };
+  window.Kernelord = { definePlugin, plugins, css, rmCss, ready, toast, dispose, getPremiumType, appUpdateReady, get settings() { return settings; } };
 })();

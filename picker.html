@@ -23,6 +23,9 @@
   .label span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   footer { display:flex; align-items:center; justify-content:space-between; padding:14px 24px; background:var(--bg); border-top:1px solid #1e1f22; }
   label.audio { display:flex; align-items:center; gap:8px; font-size:14px; color:var(--muted); cursor:pointer; }
+  .opts { display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
+  select { background:var(--bg3); color:var(--text); border:0; border-radius:4px; padding:6px 8px; font-size:13px; }
+  .plan { font-size:12px; color:var(--muted); }
   .btns { display:flex; gap:8px; }
   button { border:0; border-radius:4px; padding:9px 20px; font-size:14px; font-weight:600; cursor:pointer; color:#fff; }
   #cancel { background:transparent; color:var(--text); } #cancel:hover { text-decoration:underline; }
@@ -37,7 +40,12 @@
 </header>
 <main><div class="grid" id="grid"></div></main>
 <footer>
-  <label class="audio"><input type="checkbox" id="audio" checked> Share system audio</label>
+  <div class="opts">
+    <label class="audio"><input type="checkbox" id="audio" checked> System audio</label>
+    <label class="audio">Resolution <select id="res"></select></label>
+    <label class="audio">Frame rate <select id="fps"></select></label>
+    <span id="plan" class="plan"></span>
+  </div>
   <div class="btns"><button id="cancel">Cancel</button><button id="go" disabled>Go Live</button></div>
 </footer>
 <script>
@@ -59,7 +67,20 @@
       grid.appendChild(el);
     }
   }
-  function submit() { if (selected) window.picker.choose(selected, document.getElementById('audio').checked); }
+  const PLANS = { free: 'No Nitro', classic: 'Nitro Classic', nitro: 'Nitro' };
+  const RES = [[480, '480p'], [720, '720p'], [1080, '1080p'], [1440, '1440p'], [2160, 'Source (4K)']];
+  const FPS = [15, 30, 60];
+  const resSel = document.getElementById('res'), fpsSel = document.getElementById('fps');
+  window.picker.onInit(({ tier, limits }) => {
+    const fill = (sel, items, max, def) => items.forEach(([v, label]) => {
+      const o = document.createElement('option');
+      o.value = v; o.textContent = v > max ? label + ' \u{1F512}' : label; o.disabled = v > max; sel.appendChild(o);
+    }) || (sel.value = def);
+    fill(resSel, RES, limits.res, Math.min(limits.res, 1080));
+    fill(fpsSel, FPS.map((f) => [f, f + ' fps']), limits.fps, Math.min(limits.fps, 60));
+    document.getElementById('plan').textContent = 'Plan: ' + PLANS[tier];
+  });
+  function submit() { if (selected) window.picker.choose(selected, document.getElementById('audio').checked, +resSel.value, +fpsSel.value); }
   document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
     tab = t.dataset.t;
     document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x === t));
