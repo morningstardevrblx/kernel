@@ -25,6 +25,9 @@ if (!settings.hardwareAcceleration) app.disableHardwareAcceleration();
 const DISCORD_URL = 'https://discord.com/app';
 const ICON = nativeImage.createFromPath(path.join(__dirname, 'icon.png'));
 app.setName('Kernel');
+// Discord web hides screen share ("get the desktop app") when the UA says Electron/custom app. Look like plain Chrome.
+const CHROME_UA = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome} Safari/537.36`;
+app.userAgentFallback = CHROME_UA;
 let win, splash, tray, quitting = false;
 let pendingPick = null;
 
@@ -53,7 +56,8 @@ function createWindow() {
       contextIsolation: true, sandbox: true, spellcheck: true
     }
   });
-  win.loadURL(DISCORD_URL);
+  win.webContents.setUserAgent(CHROME_UA);
+  win.loadURL(DISCORD_URL, { userAgent: CHROME_UA });
 
   const started = Date.now();
   win.webContents.on('dom-ready', injectKernelord);
@@ -185,6 +189,7 @@ ipcMain.handle('kn:check-updates', async () => { await checkRemote(); return syn
 // ---------- Session / screen share ----------
 function setupSession() {
   const ses = session.defaultSession;
+  ses.setUserAgent(CHROME_UA);
   const allowed = new Set(['media', 'notifications', 'clipboard-sanitized-write', 'fullscreen', 'display-capture']);
   ses.setPermissionRequestHandler((_wc, perm, cb) => cb(allowed.has(perm)));
   ses.setPermissionCheckHandler((_wc, perm) => allowed.has(perm));
