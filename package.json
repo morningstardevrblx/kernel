@@ -1,7 +1,7 @@
 {
   "name": "kernel",
   "productName": "Kernel",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Kernel - Discord client by Kernel Productions",
   "main": "main.js",
   "author": "Kernel Productions",
@@ -17,6 +17,7 @@
     "appId": "com.kernelproductions.kernel",
     "productName": "Kernel",
     "copyright": "Kernel Productions",
+    "publish": [{ "provider": "github", "owner": "morningstardevrblx", "repo": "kernel" }],
     "directories": {
       "buildResources": "build"
     },
