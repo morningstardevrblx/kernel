@@ -222,17 +222,29 @@
     fab.style.cssText = 'position:fixed;right:14px;bottom:14px;z-index:9998;width:28px;height:28px;border-radius:8px;background:#f5f3ee;color:#0d0d0d;font-weight:800;display:flex;align-items:center;justify-content:center;cursor:pointer;opacity:.35;transition:.15s;';
     fab.onmouseenter = () => (fab.style.opacity = 1); fab.onmouseleave = () => (fab.style.opacity = .35);
     document.body.append(fab);
-    addEventListener('keydown', (e) => {
+    onKey = (e) => {
       if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'k') { e.preventDefault(); document.getElementById('kn-panel') ? closePanel() : openPanel(null); }
       if (e.key === 'Escape' && document.getElementById('kn-panel') && !document.getElementById('kn-panel').dataset.side) closePanel();
-    });
+    };
+    addEventListener('keydown', onKey);
     N.syncStatus().then((s) => { if (s.updated?.length) toast('Kernelord atualizado do GitHub: ' + s.updated.join(', ')); });
     plugins.forEach((p) => enabled(p) && startPlugin(p));
     applyThemes();
-    new MutationObserver(injectSidebar).observe(document.body, { childList: true, subtree: true });
+    observer = new MutationObserver(injectSidebar);
+    observer.observe(document.body, { childList: true, subtree: true });
     console.log('[Kernelord] ready —', plugins.size, 'plugins');
   }
 
+  // Tear everything down so main can inject a fresh copy (live updates, no page reload).
+  let observer = null, onKey = null;
+  function dispose() {
+    plugins.forEach((p) => stopPlugin(p));
+    observer?.disconnect();
+    if (onKey) removeEventListener('keydown', onKey);
+    document.querySelectorAll('#kn-fab, #kn-panel, [data-kn], [id^="kn-theme-"], [id^="kn-plugin-"], #kn-ui').forEach((n) => n.remove());
+    delete window.Kernelord;
+  }
+
   const appUpdateReady = (v) => toast(`Kernel ${v} pronto a instalar.`, { label: 'Reiniciar', run: () => N.installUpdate() });
-  window.Kernelord = { definePlugin, plugins, css, rmCss, ready, toast, appUpdateReady, get settings() { return settings; } };
+  window.Kernelord = { definePlugin, plugins, css, rmCss, ready, toast, dispose, appUpdateReady, get settings() { return settings; } };
 })();

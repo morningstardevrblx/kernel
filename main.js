@@ -79,7 +79,7 @@ fs.mkdirSync(REMOTE_PLUGINS, { recursive: true });
 const syncStatus = { repo: '', updated: [], error: null, checkedAt: 0, appUpdate: null };
 
 async function ghGet(file) {
-  const url = `https://raw.githubusercontent.com/${settings.updateRepo}/${settings.updateBranch || 'main'}/${file}`;
+  const url = `https://raw.githubusercontent.com/${settings.updateRepo}/${settings.updateBranch || 'main'}/${file}?_=${Date.now()}`;
   const r = await net.fetch(url, { signal: AbortSignal.timeout(5000), headers: { 'Cache-Control': 'no-cache' } });
   if (!r.ok) throw new Error(`${file}: HTTP ${r.status}`);
   return r.text();
@@ -109,6 +109,22 @@ async function checkRemote() {
   return syncStatus;
 }
 let remoteReady = Promise.resolve();
+
+// Live updates: poll GitHub while the app is open and hot-swap Kernelord without reloading Discord (keeps calls alive).
+async function hotReload() {
+  const wc = win?.webContents;
+  if (!wc || wc.isLoading()) return;
+  const disposed = await wc.executeJavaScript('!!(window.Kernelord && Kernelord.dispose && (Kernelord.dispose(), true))').catch(() => false);
+  if (disposed) await injectKernelord();
+  else wc.executeJavaScript(`window.Kernelord && Kernelord.toast('Atualização do Kernelord descarregada — reinicia o Kernel para aplicar.')`).catch(() => {});
+}
+function startLivePolling() {
+  setInterval(async () => {
+    if (!settings.autoUpdate || !settings.updateRepo) return;
+    const s = await checkRemote();
+    if (s.updated.length) hotReload();
+  }, 60 * 1000);
+}
 
 function setupAppUpdater() {
   if (!app.isPackaged || !settings.autoUpdate || !/^[\w.-]+\/[\w.-]+$/.test(settings.updateRepo || '')) return;
@@ -247,6 +263,7 @@ app.whenReady().then(() => {
   createWindow();
   createTray();
   setupAppUpdater();
+  startLivePolling();
 });
 app.on('before-quit', () => { quitting = true; });
 app.on('window-all-closed', () => { if (!settings.minimizeToTray) app.quit(); });
