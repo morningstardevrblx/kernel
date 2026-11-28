@@ -249,11 +249,13 @@
       for (const m of Object.values(req.c)) {
         let ex; try { ex = m.exports; } catch { continue; }
         if (!ex || typeof ex !== 'object') continue;
-        for (const e of [ex, ex.Z, ex.ZP, ex.default, ex.A, ex.Ay]) {
+        let cands = [ex]; try { cands = cands.concat(Object.values(ex)); } catch {}
+        for (const e of cands) {
           try {
             if (e && typeof e.getCurrentUser === 'function' && typeof e.getUsers === 'function') {
-              const t = e.getCurrentUser()?.premiumType;
-              return typeof t === 'number' ? t : 0;
+              const u = e.getCurrentUser();
+              const t = u?.premiumType ?? u?.premium_type;
+              if (typeof t === 'number') return t;
             }
           } catch {}
         }
@@ -273,5 +275,5 @@
   }
 
   const appUpdateReady = (v) => toast(`Kernel ${v} pronto a instalar.`, { label: 'Reiniciar', run: () => N.installUpdate() });
-  window.Kernelord = { definePlugin, plugins, css, rmCss, ready, toast, dispose, getPremiumType, appUpdateReady, get settings() { return settings; } };
+  window.Kernelord = { definePlugin, plugins, css, rmCss, ready, toast, dispose, getPremiumType, applyThemes, appUpdateReady, get settings() { return settings; } };
 })();

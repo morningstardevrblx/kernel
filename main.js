@@ -194,6 +194,18 @@ ipcMain.handle('kn:check-updates', async () => { await checkRemote(); return syn
 function setupSession() {
   const ses = session.defaultSession;
   ses.setUserAgent(CHROME_UA);
+  // Themes load fonts/images/@imports from other hosts; Discord's CSP blocks them (Vesktop strips it too).
+  ses.webRequest.onHeadersReceived((details, cb) => {
+    const h = { ...details.responseHeaders };
+    for (const k of Object.keys(h)) if (/^content-security-policy(-report-only)?$/i.test(k)) delete h[k];
+    cb({ responseHeaders: h });
+  });
+  // live theme reload: edit a .css in the themes folder and it applies instantly
+  let tt;
+  try {
+    fs.watch(THEMES_DIR, () => { clearTimeout(tt); tt = setTimeout(() =>
+      win?.webContents.executeJavaScript('window.Kernelord && Kernelord.applyThemes && Kernelord.applyThemes()').catch(() => {}), 300); });
+  } catch {}
   const allowed = new Set(['media', 'notifications', 'clipboard-sanitized-write', 'fullscreen', 'display-capture']);
   ses.setPermissionRequestHandler((_wc, perm, cb) => cb(allowed.has(perm)));
   ses.setPermissionCheckHandler((_wc, perm) => allowed.has(perm));
@@ -217,8 +229,8 @@ function finishPick(result) {
   pendingPick = null;
   clearInterval(timer);
   if (picker && !picker.isDestroyed()) picker.destroy();
-  if (!result) return callback({});
-  const done = () => callback({ video: result.source, audio: result.audio ? 'loopback' : undefined });
+  if (!result) return deny(callback);
+  const done = () => { try { callback({ video: result.source, audio: result.audio ? 'loopback' : undefined }); } catch (e) { console.error(e); } };
   // hand the chosen resolution/fps to the page; the getDisplayMedia patch applies them as constraints
   win.webContents.executeJavaScript(`window.__knStream = ${JSON.stringify(result.stream)}`).then(done, done);
 }
@@ -226,16 +238,24 @@ function finishPick(result) {
 // Streaming limits per plan (approximate Discord tiers). Enforced here, not only in the UI.
 const TIERS = { free: { res: 720, fps: 30 }, classic: { res: 1080, fps: 60 }, nitro: { res: 2160, fps: 60 } };
 const WIDTH = { 480: 854, 720: 1280, 1080: 1920, 1440: 2560, 2160: 3840 };
+// Cancelling a share: Electron may throw from callback() when video was requested; the request is still denied.
+function deny(callback) { try { callback({}); } catch {} }
 async function detectTier() {
   const t = await win.webContents.executeJavaScript('window.Kernelord && Kernelord.getPremiumType ? Kernelord.getPremiumType() : null').catch(() => null);
-  if (t === 2) return 'nitro';
-  if (t === 1) return 'classic';
-  if (t === 0 || t === 3) return 'free';
-  return TIERS[settings.streamTier] ? settings.streamTier : 'free'; // detection failed -> manual setting, else free
+  if (t === 2) return { tier: 'nitro', detected: true };
+  if (t === 1) return { tier: 'classic', detected: true };
+  if (t === 0 || t === 3) return { tier: 'free', detected: true };
+  // could not read the plan -> use the choice saved from the picker (default: free)
+  return { tier: TIERS[settings.streamTier] ? settings.streamTier : 'free', detected: false };
 }
+ipcMain.on('picker:tier', (_e, tier) => {
+  if (!TIERS[tier] || !pendingPick) return;
+  pendingPick.tier = tier; settings.streamTier = tier; saveSettings();
+  pendingPick.picker?.webContents.send('init', { tier, limits: TIERS[tier], detected: false });
+});
 
 async function openPicker(callback) {
-  if (pendingPick) return callback({});
+  if (pendingPick) return deny(callback);
   const picker = new BrowserWindow({
     parent: win, modal: true, width: 900, height: 620, resizable: false,
     minimizable: false, maximizable: false, autoHideMenuBar: true, backgroundColor: '#313338',
@@ -243,13 +263,13 @@ async function openPicker(callback) {
     webPreferences: { preload: path.join(__dirname, 'picker-preload.js'), contextIsolation: true, sandbox: true }
   });
   picker.setMenu(null);
-  const tier = await detectTier();
+  const { tier, detected } = await detectTier();
   pendingPick = { callback, picker, timer: null, sources: [], tier };
   picker.on('closed', () => {
     if (pendingPick && pendingPick.picker === picker) { pendingPick.picker = null; finishPick(null); }
   });
   await picker.loadFile(path.join(__dirname, 'picker.html'));
-  picker.webContents.send('init', { tier, limits: TIERS[tier] });
+  picker.webContents.send('init', { tier, limits: TIERS[tier], detected });
   const push = async () => {
     if (!pendingPick || picker.isDestroyed()) return;
     const list = await listSources();

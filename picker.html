@@ -71,14 +71,26 @@
   const RES = [[480, '480p'], [720, '720p'], [1080, '1080p'], [1440, '1440p'], [2160, 'Source (4K)']];
   const FPS = [15, 30, 60];
   const resSel = document.getElementById('res'), fpsSel = document.getElementById('fps');
-  window.picker.onInit(({ tier, limits }) => {
-    const fill = (sel, items, max, def) => items.forEach(([v, label]) => {
-      const o = document.createElement('option');
-      o.value = v; o.textContent = v > max ? label + ' \u{1F512}' : label; o.disabled = v > max; sel.appendChild(o);
-    }) || (sel.value = def);
+  window.picker.onInit(({ tier, limits, detected }) => {
+    const fill = (sel, items, max, def) => {
+      sel.textContent = '';
+      items.forEach(([v, label]) => {
+        const o = document.createElement('option');
+        o.value = String(v); o.textContent = v > max ? label + ' \u{1F512}' : label; o.disabled = v > max;
+        o.selected = v === def; sel.appendChild(o);
+      });
+    };
     fill(resSel, RES, limits.res, Math.min(limits.res, 1080));
     fill(fpsSel, FPS.map((f) => [f, f + ' fps']), limits.fps, Math.min(limits.fps, 60));
-    document.getElementById('plan').textContent = 'Plan: ' + PLANS[tier];
+    const plan = document.getElementById('plan');
+    plan.textContent = '';
+    if (detected) { plan.textContent = 'Plan: ' + PLANS[tier]; return; }
+    // plan could not be read from your account: pick it yourself (Discord still enforces its own limits)
+    plan.append('Plan: ');
+    const s = document.createElement('select');
+    for (const [k, v] of Object.entries(PLANS)) { const o = document.createElement('option'); o.value = k; o.textContent = v; o.selected = k === tier; s.appendChild(o); }
+    s.onchange = () => window.picker.setTier(s.value);
+    plan.appendChild(s);
   });
   function submit() { if (selected) window.picker.choose(selected, document.getElementById('audio').checked, +resSel.value, +fpsSel.value); }
   document.querySelectorAll('.tab').forEach(t => t.onclick = () => {

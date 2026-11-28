@@ -1,7 +1,7 @@
 {
   "name": "kernel",
   "productName": "Kernel",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Kernel - Discord client by Kernel Productions",
   "main": "main.js",
   "author": "Kernel Productions",
