@@ -13,7 +13,7 @@ for (const d of [DATA_DIR, PLUGINS_DIR, THEMES_DIR]) fs.mkdirSync(d, { recursive
 const DEFAULTS = {
   minimizeToTray: true, startMinimized: false, hardwareAcceleration: true,
   splash: true, openAtLogin: false,
-  autoUpdate: true, updateRepo: '', updateBranch: 'main', // GitHub "owner/name"
+  autoUpdate: true, updateRepo: 'morningstardevrblx/kernel', updateBranch: 'main', // GitHub "owner/name"
   plugins: {}, themes: {}, onlineThemes: ''
 };
 let settings = { ...DEFAULTS };
